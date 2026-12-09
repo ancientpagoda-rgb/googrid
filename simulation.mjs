@@ -8,6 +8,7 @@ function hashString(value) {
 
 function shapeFromName(name) {
   const value = name.toLowerCase();
+  if (/goopod/.test(value)) return 'goopod';
   if (/worm|leech|inchworm/.test(value)) return 'worm';
   if (/blob|spazz|goo/.test(value)) return 'blob';
   if (/bee|fly|moth|bird/.test(value)) return 'fly';

@@ -33,12 +33,14 @@ What it does
 - Inspect recovered .dat and .guc records: action/resource names, spans, and
   metadata prefixes. Loading a size8 .guc adds a BMj record table with each
   record's offset, span, post-header payload, and 16-byte metadata prefix.
-- Run an inferred deterministic simulation with a procedural canvas renderer:
-  worm/blob/fly/ellipse critters, food seeds, feeding, reproduction, pause,
-  speed, and reset controls. Food regrowth is optional and capped by the
-  "Max food" value; it is a browser convenience, not confirmed original
-  behavior. The default world runs three species: the recovered
-  GlowWorm plus two clearly labeled browser-demo species (Blobfish and Moth).
+- Run an inferred deterministic simulation in a large living view: procedural
+  gooey worm/blob/fly/ellipse/Goopod critters with highlights, shadows, and
+  pulsing food seeds; feeding, reproduction, pause, speed, and reset controls.
+  The canvas is 960x540 and scales to the stage. Food regrowth is optional and
+  capped by the "Max food" value; it is a browser convenience, not confirmed
+  original behavior. The default world runs four species: the recovered
+  GlowWorm plus three clearly labeled browser-demo species (Blobfish, Moth,
+  and Goopod; the Goopod echoes the recovered goopod icon).
 - Watch a population-over-time chart for the selected world's per-species
   counts; pausing freezes the recorded history.
 - Edit a species' name, size class, life points, and speed, then apply it to
@@ -52,6 +54,18 @@ What it does
   species editor from the recovered fields.
 - Export species JSON and save/load worlds in localStorage. Export/import
   world JSON files as well, including runtime-added species and food caps.
+
+Look and feel
+-------------
+
+The page is styled as a Windows-style GooGrid window: a blue title bar with a
+goopod logo, a menu bar, a dark living-canvas stage, a status bar, and a gray
+control rail. The stage shows a LIVE indicator, a status pill, a per-species
+legend, and the simulation controls; the inspector (.dat/.guc records, record
+preview, and population chart) is collapsed by default and opens from the
+Inspector menu button. Focus hides the rail for a fuller stage; Full screen
+uses the browser fullscreen API. This is a visual homage built from recovered
+assets and the original Windows-era feel, not a bit-exact reconstruction.
 
 Analysis notes
 --------------
@@ -69,15 +83,17 @@ comes from the recovered install-localTest.dat/install-GooZoo.dat payloads.
 Those two containers decompress to the same 9,812-byte GlowWorm payload, so
 they are duplicate packages rather than two species. The browser inflater
 tolerates trailing bytes after the zlib stream, which the recovered .dat
-containers contain. The Demo Blobfish and Demo Moth entries exist only to
-exercise multi-species behavior in the browser; they are not recovered species. Parsing
-.dat/.guc records is structural; the .guc bitmap payload has not been decoded
+containers contain. The Demo Blobfish, Demo Moth, and Goopod entries exist only
+to exercise multi-species behavior in the browser; they are not recovered
+species. The Goopod logo and creature silhouette are inspired by the recovered
+`payload/Other/goopod.bmp`; the transparent PNG is included in `assets/`.
+Parsing .dat/.guc records is structural; the .guc bitmap payload has not been decoded
 yet, so critters are drawn procedurally from their names/size classes.
 
 Feeding, reproduction, carrying capacity, and all runtime behavior are inferred
 for the browser prototype, not confirmed against the original binaries. The
 only controlled compatibility checks performed were OCX registration and
-Editor launch/login behavior under Wine (see ../COMPAT_RUN.md). The Editor is
+Editor launch/login behavior under Wine (see COMPAT_RUN.md). The Editor is
 login-gated behind a GooGrid server on TCP port 4009, so no format round-trip
 was captured from it.
 
@@ -90,6 +106,6 @@ fixtures only, so it has no build or test step. From the analysis workspace:
 
   node --test tests/
 
-The suite covers the .dat parser, .guc chunk inventory, deterministic ticks,
+The suite (25 tests) covers the .dat parser, .guc chunk inventory, deterministic ticks,
 feeding/reproduction, disabled behavior, multi-species speed/eating/reproduction,
-food regrowth caps, JSON round-trips, and renderer calls.
+food regrowth caps, JSON round-trips, Goopod shape mapping, and renderer calls.

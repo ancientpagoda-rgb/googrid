@@ -19,3 +19,8 @@ use a private repository and confirm the applicable rights and license first.
 
 Simulation: the runtime behavior is inferred and not bit-exact. No original
 binaries execute in the browser.
+
+Visual direction: the page is styled as a Windows-style GooGrid window with a
+dark living-canvas stage. The goopod logo and creature silhouette use a
+transparent conversion of the recovered `payload/Other/goopod.bmp`. This is a
+visual homage, not a bit-exact reconstruction.
