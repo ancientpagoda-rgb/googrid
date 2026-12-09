@@ -1,0 +1,520 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GooGrid Format Explorer</title>
+<style>
+:root { color-scheme: dark; --bg:#101318; --panel:#171c24; --line:#2b3442; --text:#e8edf5; --muted:#9aa7b8; --accent:#7dd3fc; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 system-ui,sans-serif; }
+main { max-width:1100px; margin:0 auto; padding:28px 20px 48px; }
+h1 { margin:0 0 6px; font-size:25px; }
+.subtitle { color:var(--muted); margin-bottom:22px; }
+.toolbar { display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin-bottom:18px; }
+button, label.file { background:#243044; color:var(--text); border:1px solid #3b4b63; border-radius:7px; padding:9px 13px; cursor:pointer; }
+button:hover, label.file:hover { border-color:var(--accent); }
+input[type=file] { display:none; }
+.grid { display:grid; grid-template-columns:330px 1fr; gap:16px; }
+.panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:15px; min-height:200px; }
+.panel h2 { margin:0 0 12px; font-size:15px; }
+#actions { display:flex; flex-direction:column; gap:6px; max-height:600px; overflow:auto; }
+.action { display:flex; justify-content:space-between; gap:8px; width:100%; text-align:left; background:#1d2530; color:var(--text); border:1px solid transparent; border-radius:6px; padding:8px 10px; cursor:pointer; }
+.action:hover, .action.selected { border-color:var(--accent); background:#202e3d; }
+.badge { color:var(--muted); font-size:12px; }
+canvas { width:100%; height:420px; background:#0a0d11; border:1px solid var(--line); border-radius:7px; image-rendering:pixelated; }
+pre { white-space:pre-wrap; word-break:break-word; color:#c4d0df; margin:10px 0 0; }
+.status { color:var(--muted); margin:0; }
+@media (max-width:750px) { .grid { grid-template-columns:1fr; } canvas { height:300px; } }
+</style>
+</head>
+<body>
+<main>
+<h1>GooGrid Browser Prototype</h1>
+<div class="subtitle">Browser-based GooGrid slice: inspect recovered .dat/.guc records and run an inferred deterministic simulation with procedural critters. No original binaries execute in the browser.</div>
+<div class="toolbar">
+<label class="file">Open .guc file<input id="file" type="file" accept=".guc,application/octet-stream"></label>
+<label class="file">Open .dat file<input id="datFile" type="file" accept=".dat,application/octet-stream"></label>
+<button id="loadSample">Load sample metadata</button>
+<button id="loadRecovered">Load recovered GlowWorm .dat</button>
+<button id="loadSampleGuc">Load sample .guc</button>
+<button id="runSim">Run inferred simulation</button>
+<button id="pauseSim">Pause</button>
+<button id="speedSim">Speed 1x</button>
+<button id="addFood">Add food</button>
+<label class="file"><input type="checkbox" id="regrowFood"> Regrow food</label>
+<label class="file">Max food <input id="maxFood" type="number" min="0" max="500" value="80"></label>
+<label class="file">Species <select id="speciesSelect"></select></label>
+<button id="addCritter">Add critter</button>
+<button id="resetWorld">Reset world</button>
+<button id="exportSpecies">Export species JSON</button>
+<button id="saveWorld">Save world</button>
+<button id="loadWorld">Load world</button>
+<button id="exportWorld">Export world JSON</button>
+<label class="file">Import world JSON<input id="importWorld" type="file" accept=".json,application/json"></label>
+<span id="status" class="status">No file loaded.</span>
+</div>
+<div class="grid">
+<section class="panel"><h2>Species editor</h2><div id="speciesEditor" class="status">Load a .dat file to edit recovered species values.</div><div id="editorFields" hidden>
+<label>Name <input id="speciesName" type="text"></label>
+<label>Size class <input id="speciesSize" type="number" min="1" max="9" step="1"></label>
+<label>Life points <input id="speciesLife" type="number" min="0.1" step="0.1"></label>
+<label>Speed <input id="speciesSpeed" type="number" min="0" step="0.05"></label>
+<button id="applySpecies">Apply to next simulation</button>
+</div></section>
+<section class="panel"><h2>Add species</h2>
+<label>Name <input id="newSpeciesName" type="text" value="Demo Spinner"></label>
+<label>Shape <select id="newSpeciesShape"><option value="worm">worm</option><option value="blob">blob</option><option value="fly">fly</option><option value="ellipse">ellipse</option></select></label>
+<label>Color <input id="newSpeciesColor" type="color" value="#22d3ee"></label>
+<label>Life points <input id="newSpeciesLife" type="number" min="1" step="1" value="80"></label>
+<label>Speed <input id="newSpeciesSpeed" type="number" min="0" step="0.1" value="2"></label>
+<label>Eat radius <input id="newSpeciesEat" type="number" min="0" step="1" value="16"></label>
+<label>Capacity <input id="newSpeciesCapacity" type="number" min="1" step="1" value="60"></label>
+<button id="addSpecies">Add species to world</button>
+</section>
+<section class="panel"><h2>Actions and resources</h2><div id="actions"><p class="status">Choose a .guc file.</p></div><h2>Bitmap resources</h2><div id="resources"><p class="status">No resources loaded.</p></div><h2>BMj records</h2><div id="bmjRecords"><p class="status">No BMj records loaded.</p></div></section>
+<section class="panel"><h2>Frame preview placeholder</h2><canvas id="preview" width="640" height="420"></canvas><h2>Population over time</h2><canvas id="chart" width="640" height="140"></canvas><pre id="details">The BMP archive decoder is not enabled yet. Selected records are shown structurally.</pre></section>
+</div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let current = null, currentBytes = null;
+function taggedStrings(bytes) {
+  const out=[]; let i=0;
+  while (i+2<bytes.length) {
+    if (bytes[i]!==1) { i++; continue; }
+    const chars=[]; let j=i;
+    while (j+1<bytes.length && bytes[j]===1 && bytes[j+1]!==0 && bytes[j+1]>=32 && bytes[j+1]<127) { chars.push(bytes[j+1]); j+=2; }
+    if (chars.length>=3 && (j===bytes.length || bytes[j]<=10 || bytes[j]===255)) {
+      const text=String.fromCharCode(...chars);
+      if (!out.length || out[out.length-1].text!==text) out.push({offset:i,text,contentOffset:j+2});
+      i=j;
+    } else i++;
+  }
+  out.forEach((r,i)=>{ r.endOffset=i+1<out.length?out[i+1].offset:bytes.length; r.span=r.endOffset-r.offset; r.role=(r.text.startsWith('BM')||r.text==='x2G')?'resource':'action'; });
+  return out;
+}
+function parse(bytes, name) {
+  const tags=taggedStrings(bytes);
+  return { name, size:bytes.length, formatVersion:bytes[0], sizeClass:bytes[1], schemaMarker:bytes[2], records:tags };
+}
+function draw(selected) {
+  const c=$('preview'), ctx=c.getContext('2d'); ctx.clearRect(0,0,c.width,c.height);
+  ctx.fillStyle='#0e141c'; ctx.fillRect(0,0,c.width,c.height);
+  if (!selected) return;
+  const seed=selected.offset*2654435761>>>0;
+  let x=24,y=35;
+  for (let i=0;i<24;i++) { const w=10+((seed+i*17)%80), h=8+((seed+i*31)%52); ctx.fillStyle=`hsl(${(seed+i*29)%360} 65% 58%)`; ctx.fillRect(x,y,w,h); x+=w+9; if(x>c.width-100){x=24;y+=70;} }
+  ctx.fillStyle='#cbd5e1'; ctx.font='16px system-ui'; ctx.fillText('Structural preview — decoded BMP pending',24,c.height-28);
+}
+function render(parsed) {
+  current=parsed; $('status').textContent=`${parsed.name}: ${parsed.records.length} tagged records; size class ${parsed.sizeClass}`;
+  const root=$('actions'); root.innerHTML='';
+  parsed.records.filter(r=>r.role==='action').forEach((r)=>{
+    const b=document.createElement('button'); b.className='action'; b.innerHTML=`<span>${r.text}</span><span class="badge">${r.span} bytes</span>`;
+    b.onclick=()=>{ document.querySelectorAll('.action').forEach(x=>x.classList.remove('selected')); b.classList.add('selected'); draw(r); $('details').textContent=JSON.stringify({file:parsed.name,formatVersion:parsed.formatVersion,sizeClass:parsed.sizeClass,schemaMarker:parsed.schemaMarker,selected:r,following:parsed.records.filter(x=>x.offset>=r.endOffset).slice(0,2)},null,2); };
+    root.appendChild(b);
+  });
+  if(!root.children.length) root.innerHTML='<p class="status">No action records detected.</p>';
+  const resources=$('resources'); resources.innerHTML='';
+  parsed.records.filter(r=>r.role==='resource').forEach((r)=>{
+    const b=document.createElement('button'); b.className='action'; b.innerHTML=`<span>${r.text}</span><span class="badge">${r.span} bytes</span>`;
+    b.onclick=()=>{
+      draw(r);
+      const raw=currentBytes ? currentBytes.slice(r.offset,r.endOffset) : null;
+      $('details').textContent=JSON.stringify({file:parsed.name,resource:r,rawBytes:raw?.length || 0,decoder:'BMP archive decoder pending'},null,2);
+      if(raw){ const blob=new Blob([raw],{type:'application/octet-stream'}); const link=document.createElement('a'); link.href=URL.createObjectURL(blob); link.download=`${r.text}-${r.offset}.bin`; link.click(); URL.revokeObjectURL(link.href); }
+    };
+    resources.appendChild(b);
+  });
+  if(!resources.children.length) resources.innerHTML='<p class="status">No bitmap resources detected.</p>';
+  const bmjs = currentBytes && window.extractBmjRecords ? window.extractBmjRecords(currentBytes) : [];
+  const bmRoot = $('bmjRecords');
+  if (!bmjs.length) {
+    bmRoot.innerHTML = '<p class="status">No BMj records in this file.</p>';
+  } else {
+    const rows = bmjs.map((r) => {
+      const prefix = r.prefix.map((b) => b.toString(16).padStart(2, '0')).join(' ');
+      return `<tr><td>${r.index + 1}</td><td>${r.offset}</td><td>${r.span}</td><td>${r.payload}</td><td>${prefix || '—'}</td></tr>`;
+    }).join('');
+    bmRoot.innerHTML = `<p class="status">${bmjs.length} BMj records. Each is an 8-byte tagged string + 50-byte header + payload; the pixel encoding is unresolved.</p><table><thead><tr><th>#</th><th>Offset</th><th>Span</th><th>Payload</th><th>16-byte prefix</th></tr></thead><tbody>${rows}</tbody></table>`;
+  }
+}
+$('file').onchange=async e=>{ const f=e.target.files[0]; if(!f)return; currentBytes=new Uint8Array(await f.arrayBuffer()); render(parse(currentBytes,f.name)); };
+$('loadSample').onclick=()=>render({name:'sample metadata',size:0,formatVersion:1,sizeClass:1,schemaMarker:3,records:[{offset:12,text:'Default',contentOffset:28,endOffset:34,span:22,role:'action'},{offset:34,text:'BM6',contentOffset:42,endOffset:236,span:202,role:'resource'},{offset:236,text:'Move1',contentOffset:248,endOffset:254,span:18,role:'action'}]});
+$('loadSampleGuc').onclick=async()=>{
+  try {
+    const url=new URL('./fixtures/size8-matt-Blob.guc',document.baseURI).href;
+    const response=await fetch(url);
+    if(!response.ok) throw new Error(`HTTP ${response.status}`);
+    const bytes=new Uint8Array(await response.arrayBuffer());
+    currentBytes=bytes;
+    render(parse(bytes,'size8-matt-Blob.guc'));
+    $('status').textContent=`Loaded sample .guc: ${bytes.length} bytes; ${window.extractBmjRecords ? window.extractBmjRecords(bytes).length : 0} BMj records.`;
+  } catch(error) {
+    $('status').textContent=`Could not load sample .guc: ${error.message}`;
+  }
+};
+</script>
+<script type="module">
+import { GooWorld, GooSpecies } from './simulation.mjs';
+import { parseDatHeader, inflateDatPayload, leadingDatStrings, parseSpeciesPayload, extractBmjRecords } from './formats.mjs?v=3';
+import { normalizeSpeciesOverrides } from './species-editor.mjs';
+import { drawWorld } from './render.mjs';
+window.extractBmjRecords = extractBmjRecords;
+let recoveredSpeciesMetadata = null;
+let speciesOverrides = null;
+let activeWorld = null;
+let populationHistory = [];
+const DEMO_SPECIES = [
+  new GooSpecies({ id: 'demo-blobfish', name: 'Demo Blobfish', sizeClass: 2, lifePoints: 90, speed: 0.8, color: 'hsl(280 65% 60%)', shape: 'blob', reproduceAt: 45, eatRadius: 24, foodValue: 1, capacity: 80 }),
+  new GooSpecies({ id: 'demo-moth', name: 'Demo Moth', sizeClass: 1, lifePoints: 60, speed: 6, color: 'hsl(45 80% 65%)', shape: 'fly', reproduceAt: 30, eatRadius: 10, foodValue: 1, capacity: 60 }),
+];
+$('datFile').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  const bytes = new Uint8Array(await f.arrayBuffer());
+  const header = parseDatHeader(bytes);
+  let payloadInfo = { decompressed: false };
+  try {
+    const payload = await inflateDatPayload(bytes.slice(header.compressedOffset));
+    recoveredSpeciesMetadata = parseSpeciesPayload(payload);
+    payloadInfo = { decompressed: true, decompressedSize: payload.length, leadingStrings: leadingDatStrings(payload).slice(0, 4) };
+  } catch (error) {
+    payloadInfo.error = error.message;
+  }
+  $('status').textContent = `${f.name}: ${header.version} species container`;
+  if (recoveredSpeciesMetadata) {
+    $('editorFields').hidden = false;
+    $('speciesEditor').textContent = `${recoveredSpeciesMetadata.name} by ${recoveredSpeciesMetadata.author}`;
+    $('speciesName').value = recoveredSpeciesMetadata.name;
+    $('speciesSize').value = speciesOverrides?.sizeClass || 1;
+    $('speciesLife').value = speciesOverrides?.lifePoints || 5;
+    $('speciesSpeed').value = speciesOverrides?.speed || 3;
+  }
+  $('actions').innerHTML = '<p class="status">Species metadata loaded. Choose a .guc file to inspect actions.</p>';
+  $('details').textContent = JSON.stringify({ file: f.name, ...header, ...payloadInfo, species: recoveredSpeciesMetadata }, null, 2);
+};
+$('applySpecies').onclick = () => {
+  try {
+    speciesOverrides = normalizeSpeciesOverrides({ sizeClass: $('speciesSize').value, lifePoints: $('speciesLife').value, speed: $('speciesSpeed').value });
+    if (recoveredSpeciesMetadata) recoveredSpeciesMetadata.name = $('speciesName').value.trim() || recoveredSpeciesMetadata.name;
+    $('speciesEditor').textContent = 'Overrides applied to the next simulation.';
+  } catch (error) { $('speciesEditor').textContent = error.message; }
+};
+$('loadRecovered').onclick = async () => {
+  try {
+    const fixtureUrl = new URL('./fixtures/install-localTest.dat', document.baseURI).href;
+    const response = await fetch(fixtureUrl);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    const header = parseDatHeader(bytes);
+    const payload = await inflateDatPayload(bytes.slice(header.compressedOffset));
+    recoveredSpeciesMetadata = parseSpeciesPayload(payload);
+    speciesOverrides = null;
+    $('editorFields').hidden = false;
+    $('speciesEditor').textContent = `${recoveredSpeciesMetadata.name} by ${recoveredSpeciesMetadata.author}`;
+    $('speciesName').value = recoveredSpeciesMetadata.name;
+    $('speciesSize').value = 1;
+    $('speciesLife').value = 120;
+    $('speciesSpeed').value = 1.4;
+    $('actions').innerHTML = '<p class="status">Recovered species metadata loaded. Choose a .guc file to inspect actions.</p>';
+    $('details').textContent = JSON.stringify({ file: 'install-localTest.dat', header, payloadSize: payload.length, species: recoveredSpeciesMetadata }, null, 2);
+    $('status').textContent = 'Recovered GlowWorm .dat loaded.';
+  } catch (error) {
+    $('status').textContent = `Could not load recovered .dat: ${error.message}`;
+  }
+};
+$('exportSpecies').onclick = () => {
+  if (!recoveredSpeciesMetadata) { $('status').textContent = 'Load a .dat species file first.'; return; }
+  const species = GooSpecies.fromRecovered(recoveredSpeciesMetadata, speciesOverrides || { sizeClass: 1, lifePoints: 120, speed: 1.4 });
+  const blob = new Blob([JSON.stringify(species.toJSON(), null, 2)], { type: 'application/json' });
+  const link = document.createElement('a'); link.href = URL.createObjectURL(blob); link.download = `${species.name || 'species'}.json`; link.click(); URL.revokeObjectURL(link.href);
+};
+function loadWorldData(data, source) {
+  activeWorld = GooWorld.fromJSON(data);
+  populationHistory.length = 0;
+  recordPopulation();
+  simPlaying = true;
+  $('pauseSim').textContent = 'Pause';
+  $('speciesSelect').innerHTML = activeWorld.speciesList
+    .map((species, index) => `<option value="${index}">${species.name}</option>`)
+    .join('');
+  $('regrowFood').checked = activeWorld.foodCap > 0;
+  $('maxFood').value = activeWorld.foodCap > 0 ? activeWorld.foodCap : 80;
+  $('status').textContent = `Loaded ${source} at tick ${activeWorld.tickCount} (${activeWorld.speciesList.length} species).`;
+  $('details').textContent = JSON.stringify(activeWorld.toJSON(), null, 2);
+  if (!simTimer) loop();
+}
+
+$('loadWorld').onclick = () => {
+  const raw = localStorage.getItem('googrid-world');
+  if (!raw) { $('status').textContent = 'No saved world found.'; return; }
+  try {
+    loadWorldData(JSON.parse(raw), 'local save');
+  } catch (error) {
+    $('status').textContent = `Could not load local save: ${error.message}`;
+  }
+};
+
+$('exportWorld').onclick = () => {
+  if (!activeWorld) { $('status').textContent = 'Run the simulation first.'; return; }
+  const blob = new Blob([JSON.stringify(activeWorld.toJSON(), null, 2)], { type: 'application/json' });
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = 'googrid-world.json';
+  link.click();
+  URL.revokeObjectURL(link.href);
+  $('status').textContent = `Exported world at tick ${activeWorld.tickCount}.`;
+};
+
+$('importWorld').onchange = async (event) => {
+  const file = event.target.files[0];
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    loadWorldData(data, file.name);
+  } catch (error) {
+    $('status').textContent = `Could not import world: ${error.message}`;
+  }
+};
+$('saveWorld').onclick = () => {
+  if (!activeWorld) { $('status').textContent = 'Run the simulation first.'; return; }
+  localStorage.setItem('googrid-world', JSON.stringify(activeWorld.toJSON()));
+  $('status').textContent = `Saved world at tick ${activeWorld.tickCount}.`;
+};
+let simTimer = null;
+let simPlaying = true;
+let simSpeed = 1;
+let simFrame = 0;
+
+function currentSpecies() {
+  return recoveredSpeciesMetadata
+    ? GooSpecies.fromRecovered(recoveredSpeciesMetadata, speciesOverrides || { sizeClass: 1, lifePoints: 120, speed: 1.4 })
+    : new GooSpecies({ name: 'GlowWorm', sizeClass: 1, lifePoints: 120, speed: 1.4 });
+}
+
+function stopSimulation() {
+  if (simTimer) clearTimeout(simTimer);
+  simTimer = null;
+}
+
+function recordPopulation() {
+  if (!activeWorld) return;
+  populationHistory.push({
+    tick: activeWorld.tickCount,
+    counts: activeWorld.speciesList.map((item) => ({
+      name: item.name,
+      count: activeWorld.critters.filter((critter) => activeWorld.speciesFor(critter) === item).length,
+    })),
+  });
+  if (populationHistory.length > 600) populationHistory.shift();
+  window.__populationHistory = populationHistory;
+  drawChart();
+}
+
+function drawChart() {
+  const canvas = $('chart');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = '#0e141c';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  if (!activeWorld) {
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = '14px system-ui';
+    ctx.fillText('No active world.', 16, 24);
+    return;
+  }
+  if (populationHistory.length < 2) {
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = '14px system-ui';
+    ctx.fillText('Run the simulation to plot population counts.', 16, 24);
+    return;
+  }
+  const pad = 28;
+  const width = canvas.width - pad * 2;
+  const height = canvas.height - pad * 2;
+  const max = Math.max(1, ...populationHistory.flatMap((point) => point.counts.map((count) => count.count)));
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(pad, pad, width, height);
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = '12px system-ui';
+  ctx.fillText('0', 6, height + pad + 4);
+  ctx.fillText(String(max), 6, pad + 8);
+  activeWorld.speciesList.forEach((species, index) => {
+    ctx.beginPath();
+    populationHistory.forEach((point, i) => {
+      const x = pad + (i / (populationHistory.length - 1)) * width;
+      const count = point.counts[index]?.count ?? 0;
+      const y = pad + height - (count / max) * height;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.strokeStyle = species.color;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  });
+  let legendX = pad;
+  ctx.font = '12px system-ui';
+  activeWorld.speciesList.forEach((species) => {
+    ctx.fillStyle = species.color;
+    ctx.fillRect(legendX, 4, 10, 10);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillText(species.name, legendX + 14, 14);
+    legendX += 14 + ctx.measureText(species.name).width + 16;
+  });
+}
+
+function drawFrame() {
+  if (!activeWorld) return;
+  drawWorld($('preview').getContext('2d'), activeWorld, simFrame * 33);
+  $('details').textContent = JSON.stringify({
+    model: 'inferred deterministic simulation',
+    tick: activeWorld.tickCount,
+    critters: activeWorld.critters.length,
+    food: activeWorld.food.length,
+    foodCap: activeWorld.foodCap,
+    feeding: activeWorld.feeding,
+    reproduction: activeWorld.reproduction,
+    species: activeWorld.speciesList.map((item) => item.name),
+    primary: activeWorld.species.toJSON(),
+    speciesDetails: activeWorld.speciesList.map((item) => ({
+      name: item.name,
+      lifePoints: item.lifePoints,
+      speed: item.speed,
+      shape: item.shape,
+    })),
+    counts: activeWorld.speciesList.map((item) => ({
+      name: item.name,
+      critters: activeWorld.critters.filter((critter) => activeWorld.speciesFor(critter) === item).length,
+    })),
+  }, null, 2);
+  drawChart();
+}
+
+function loop() {
+  if (!activeWorld) return;
+  if (simPlaying) {
+    for (let i = 0; i < simSpeed; i++) activeWorld.tick();
+    simFrame += 1;
+    recordPopulation();
+    drawFrame();
+  }
+  simTimer = setTimeout(loop, 33);
+}
+
+function startSimulation() {
+  stopSimulation();
+  const primary = currentSpecies();
+  const world = new GooWorld({
+    seed: 1598103377,
+    width: 640,
+    height: 420,
+    species: primary,
+    speciesList: [primary, ...DEMO_SPECIES],
+    feeding: true,
+    reproduction: true,
+    foodCap: Number($('maxFood').value) || 0,
+  });
+  $('regrowFood').checked = world.foodCap > 0;
+  for (let speciesIndex = 0; speciesIndex < world.speciesList.length; speciesIndex++) {
+    const species = world.speciesList[speciesIndex];
+    for (let i = 0; i < 6; i++) {
+      world.addCritter({
+        species,
+        x: 60 + ((i * 83 + speciesIndex * 137) % 520),
+        y: 60 + ((i * 59 + speciesIndex * 89) % 300),
+      });
+    }
+  }
+  for (let i = 0; i < 24; i++) world.addFood();
+  $('speciesSelect').innerHTML = world.speciesList
+    .map((species, index) => `<option value="${index}">${species.name}</option>`)
+    .join('');
+  activeWorld = world;
+  populationHistory.length = 0;
+  recordPopulation();
+  simFrame = 0;
+  simPlaying = true;
+  $('pauseSim').textContent = 'Pause';
+  $('status').textContent = `Running ${world.speciesList.length} species — inferred feeding/reproduction.`;
+  loop();
+}
+
+$('runSim').onclick = startSimulation;
+$('pauseSim').onclick = () => {
+  if (!activeWorld) return;
+  simPlaying = !simPlaying;
+  $('pauseSim').textContent = simPlaying ? 'Pause' : 'Play';
+};
+$('speedSim').onclick = () => {
+  simSpeed = simSpeed === 1 ? 2 : simSpeed === 2 ? 4 : 1;
+  $('speedSim').textContent = `Speed ${simSpeed}x`;
+};
+$('addFood').onclick = () => {
+  if (!activeWorld) return;
+  for (let i = 0; i < 5; i++) activeWorld.addFood();
+  drawFrame();
+};
+$('regrowFood').onchange = () => {
+  if (!activeWorld) return;
+  activeWorld.foodCap = $('regrowFood').checked ? (Number($('maxFood').value) || 0) : 0;
+  drawFrame();
+};
+$('addCritter').onclick = () => {
+  if (!activeWorld) return;
+  const index = Number($('speciesSelect').value);
+  const species = activeWorld.speciesList[index] ?? activeWorld.species;
+  activeWorld.addCritter({
+    species,
+    x: 40 + activeWorld.random.next() * 560,
+    y: 40 + activeWorld.random.next() * 340,
+  });
+  drawFrame();
+};
+$('addSpecies').onclick = () => {
+  if (!activeWorld) { $('status').textContent = 'Run the simulation first.'; return; }
+  const name = $('newSpeciesName').value.trim();
+  if (!name) { $('status').textContent = 'Species name is required.'; return; }
+  const lifePoints = Math.max(1, Number($('newSpeciesLife').value) || 1);
+  const species = new GooSpecies({
+    id: `custom-${Date.now()}`,
+    name,
+    sizeClass: 1,
+    lifePoints,
+    speed: Math.max(0, Number($('newSpeciesSpeed').value) || 0),
+    color: $('newSpeciesColor').value,
+    shape: $('newSpeciesShape').value,
+    reproduceAt: Math.max(1, Math.floor(lifePoints * 0.75)),
+    eatRadius: Math.max(0, Number($('newSpeciesEat').value) || 0),
+    foodValue: 1,
+    capacity: Math.max(1, Number($('newSpeciesCapacity').value) || 1),
+  });
+  activeWorld.speciesList.push(species);
+  $('speciesSelect').innerHTML = activeWorld.speciesList
+    .map((item, index) => `<option value="${index}">${item.name}</option>`)
+    .join('');
+  for (let i = 0; i < 3; i++) {
+    activeWorld.addCritter({
+      species,
+      x: 40 + activeWorld.random.next() * (activeWorld.width - 80),
+      y: 40 + activeWorld.random.next() * (activeWorld.height - 80),
+    });
+  }
+  populationHistory.length = 0;
+  recordPopulation();
+  drawFrame();
+  $('status').textContent = `Added ${name} (${activeWorld.speciesList.length} species).`;
+};
+$('resetWorld').onclick = () => {
+  stopSimulation();
+  activeWorld = null;
+  populationHistory.length = 0;
+  drawChart();
+  $('status').textContent = 'World reset.';
+  $('details').textContent = 'Press "Run inferred simulation" to start.';
+};
+</script>
+</body>
+</html>
