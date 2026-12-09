@@ -1,6 +1,9 @@
 GooGrid browser prototype
 =========================
 
+Live: https://ancientpagoda-rgb.github.io/googrid/
+Source: https://github.com/ancientpagoda-rgb/googrid
+
 Run
 ---
 
